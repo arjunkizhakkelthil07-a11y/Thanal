@@ -111,13 +111,6 @@ RAZORPAYX_KEY_ID = os.environ.get("RAZORPAYX_KEY_ID", "").strip()
 RAZORPAYX_KEY_SECRET = os.environ.get("RAZORPAYX_KEY_SECRET", "").strip()
 RAZORPAYX_ACCOUNT_NUMBER = os.environ.get("RAZORPAYX_ACCOUNT_NUMBER", "").strip()
 RAZORPAYX_WEBHOOK_SECRET = os.environ.get("RAZORPAYX_WEBHOOK_SECRET", "").strip()
-THANAL_PAYOUT_MODE = (
-    "live"
-    if (
-        os.environ.get("THANAL_PAYOUT_PROVIDER", "").strip().lower() == "razorpayx"
-        and RAZORPAYX_KEY_ID
-        and RAZORPAYX_KEY_SECRET
-        and RAZORPAYX_ACCOUNT_NUMBER
-    )
-    else "demo"
-)
+THANAL_PAYOUT_MODE = os.environ.get(
+    "THANAL_PAYOUT_MODE", "demo"
+).strip().lower()
