@@ -4,6 +4,7 @@ from .views import (
     AdminOverviewView,
     AdminVerificationQueueView,
     AdminVerifyUserView,
+    AdminSuspendUserView,
     ChangePasswordView,
     ForgotPasswordView,
     KeepAliveView,
@@ -46,5 +47,6 @@ urlpatterns = [
     path("admin/overview", AdminOverviewView.as_view()),
     path("admin/verification-queue", AdminVerificationQueueView.as_view()),
     path("admin/users/<int:user_id>/verify", AdminVerifyUserView.as_view()),
+    path("admin/users/<int:user_id>/status", AdminSuspendUserView.as_view()),
     path("admin/audit-logs", AdminAuditLogsView.as_view()),
 ]

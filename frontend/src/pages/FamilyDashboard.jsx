@@ -51,13 +51,59 @@ export default function FamilyDashboard() {
   const requestVisit = async (e) => {
     e.preventDefault();
     try {
-      await apiRequest("/api/visits", {
+      const res = await apiRequest("/api/visits", {
         method: "POST", token,
         body: { senior_id: seniorId, coordinator_id: corId ? Number(corId) : null, task_type: taskType, scheduled_date: schedDate, upi_id: upiId, instructions },
       });
-      showToast("Visit requested & held in escrow.");
+      showToast("Visit requested. Complete payment to hold funds in escrow.");
       load();
+      await startRazorpayVisitPayment(res.visit.id);
     } catch (err) { showToast(err.message, true); }
+  };
+
+  const startRazorpayVisitPayment = async (visitId) => {
+    try {
+      const order = await apiRequest(`/api/visits/${visitId}/payment/order`, { method: "POST", token });
+      if (!window.Razorpay) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = "https://checkout.razorpay.com/v1/checkout.js";
+          script.onload = resolve;
+          script.onerror = () => reject(new Error("Unable to load Razorpay Checkout."));
+          document.body.appendChild(script);
+        });
+      }
+      const checkout = new window.Razorpay({
+        key: order.key_id,
+        amount: order.amount,
+        currency: order.currency,
+        name: "Thanal",
+        description: "Care visit escrow payment",
+        order_id: order.order_id,
+        handler: async (payment) => {
+          try {
+            await apiRequest(`/api/visits/${visitId}/payment/verify`, {
+              method: "POST",
+              token,
+              body: {
+                razorpay_order_id: payment.razorpay_order_id,
+                razorpay_payment_id: payment.razorpay_payment_id,
+                razorpay_signature: payment.razorpay_signature,
+              },
+            });
+            showToast("Payment verified. Funds are held in escrow.");
+            load();
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        },
+        prefill: { name: user.name, email: user.email || "", contact: user.mobile || "" },
+        theme: { color: "#0f4c45" },
+      });
+      checkout.open();
+    } catch (err) {
+      showToast(err.message, true);
+    }
   };
 
   const visitAction = async (id, body) => {
@@ -117,7 +163,7 @@ export default function FamilyDashboard() {
             <label className="field">Date<input type="date" value={schedDate} onChange={(e) => setSchedDate(e.target.value)} required /></label>
             <label className="field">UPI ID<input placeholder="yourname@upi" value={upiId} onChange={(e) => setUpiId(e.target.value)} required /></label>
             <label className="field">Instructions<textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} /></label>
-            <button type="submit" className="primary">Confirm &amp; Hold in Escrow</button>
+            <button type="submit" className="primary">Confirm &amp; Pay Securely</button>
           </form>
         </div>
         <div className="card">

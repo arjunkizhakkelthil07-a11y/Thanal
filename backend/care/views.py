@@ -8,10 +8,12 @@ import mimetypes
 import secrets
 import urllib.error
 import urllib.request
+from datetime import date
 from pathlib import Path
 
 from django.conf import settings
 from django.db.models import Avg, Q
+from django.utils import timezone
 from django.http import HttpResponse
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -263,6 +265,12 @@ class VisitListCreateView(APIView):
         task_type = d.get("task_type") or ""
         if task_type not in TASK_DEFAULT_FEES:
             return Response({"error": "Invalid task type."}, status=400)
+        try:
+            scheduled_date = date.fromisoformat(str(d.get("scheduled_date") or "").strip())
+        except ValueError:
+            return Response({"error": "A valid scheduled_date (YYYY-MM-DD) is required."}, status=400)
+        if scheduled_date < timezone.localdate():
+            return Response({"error": "Scheduled date cannot be in the past."}, status=400)
         amount = TASK_DEFAULT_FEES[task_type]
         cor_id = d.get("coordinator_id") or None
         if cor_id:
@@ -278,7 +286,7 @@ class VisitListCreateView(APIView):
             family_id=family_id,
             coordinator_id=cor_id,
             task_type=task_type,
-            scheduled_date=d.get("scheduled_date"),
+            scheduled_date=scheduled_date,
             scheduled_time=d.get("scheduled_time") or "10:00",
             instructions=d.get("instructions") or "",
             amount=amount,

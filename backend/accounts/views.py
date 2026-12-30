@@ -668,8 +668,9 @@ class AdminVerifyUserView(APIView):
         Document.objects.filter(owner_user=target, is_verification_doc=True).update(review_status=doc_st, review_note=note)
         if decision == "verified":
             if target.role == "student" and hasattr(target, "student_profile"):
-                target.student_profile.guardian_consent_ok = True
-                target.student_profile.save(update_fields=["guardian_consent_ok"])
+                if "guardian_consent_ok" in request.data:
+                    target.student_profile.guardian_consent_ok = bool(request.data["guardian_consent_ok"])
+                    target.student_profile.save(update_fields=["guardian_consent_ok"])
             if target.role == "employer":
                 Job.objects.filter(employer=target, status="pending_verification").update(status="open")
             Notification.objects.create(
@@ -685,6 +686,35 @@ class AdminVerifyUserView(APIView):
             )
         AuditLog.objects.create(actor=request.user, action=f"USER_{decision.upper()}", target_type="user", target_id=str(target.id), details=note)
         return Response({"ok": True, "decision": decision})
+
+
+class AdminSuspendUserView(APIView):
+    permission_classes = [IsAuthenticated, IsAdminRole]
+
+    def post(self, request, user_id: int):
+        target = User.objects.filter(id=user_id).first()
+        if not target:
+            return Response({"error": "User not found."}, status=404)
+        if target.role == "admin":
+            return Response({"error": "Admin accounts cannot be suspended here."}, status=400)
+        suspended = bool(request.data.get("suspended", True))
+        target.is_active = not suspended
+        target.save(update_fields=["is_active"])
+        SessionToken.objects.filter(user=target).delete()
+        AuditLog.objects.create(
+            actor=request.user,
+            action="USER_SUSPENDED" if suspended else "USER_REACTIVATED",
+            target_type="user",
+            target_id=str(target.id),
+        )
+        Notification.objects.create(
+            user=target,
+            channel="app",
+            title="Account suspended" if suspended else "Account reactivated",
+            body="An administrator updated your account status.",
+            category="account",
+        )
+        return Response({"ok": True, "is_active": target.is_active})
 
 
 class AdminAuditLogsView(APIView):
