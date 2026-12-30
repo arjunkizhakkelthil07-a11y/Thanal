@@ -632,7 +632,13 @@ class JobWithdrawView(APIView):
 
 class ApplicationActionView(APIView):
     def post(self, request, app_id: int):
-        app = JobApplication.objects.select_related("job", "student").filter(id=app_id).first()
+        app = (
+            JobApplication.objects
+            .select_for_update()
+            .select_related("job", "student")
+            .filter(id=app_id)
+            .first()
+        )
         if not app:
             return Response({"error": "Application not found."}, status=404)
         if request.user.role != "admin" and app.job.employer_id != request.user.id:

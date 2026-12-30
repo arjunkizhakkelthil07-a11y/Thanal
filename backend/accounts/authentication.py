@@ -5,9 +5,11 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 from rest_framework import authentication, exceptions
+import jwt
 
-from .models import SessionToken
+from .models import SessionToken, User
 from .security import hash_token
+from .security import decode_jwt
 
 
 class ThanalTokenAuthentication(authentication.BaseAuthentication):
@@ -22,6 +24,16 @@ class ThanalTokenAuthentication(authentication.BaseAuthentication):
             token = request.COOKIES.get("thanal_session")
         if not token:
             return None
+
+        if token.count(".") == 2:
+            try:
+                payload = decode_jwt(token, "access")
+                user = User.objects.filter(id=int(payload["sub"]), is_active=True).first()
+                if not user:
+                    raise exceptions.AuthenticationFailed("User unavailable.")
+                return (user, token)
+            except (jwt.InvalidTokenError, KeyError, ValueError, TypeError) as exc:
+                raise exceptions.AuthenticationFailed("Invalid or expired access token.") from exc
 
         th = hash_token(token)
         try:

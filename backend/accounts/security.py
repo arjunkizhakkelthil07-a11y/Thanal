@@ -11,6 +11,7 @@ import smtplib
 import socket
 import ssl
 import sys
+from datetime import datetime, timedelta, timezone as datetime_timezone
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
@@ -18,6 +19,7 @@ from typing import Tuple
 
 from cryptography.fernet import Fernet
 from django.conf import settings
+import jwt
 
 ALLOWED_UPLOAD_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".txt", ".csv"}
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
@@ -82,6 +84,35 @@ def hash_token(token: str) -> str:
 def generate_session_token() -> Tuple[str, str]:
     token = secrets.token_urlsafe(32)
     return token, hash_token(token)
+
+
+def create_jwt_pair(user) -> dict:
+    now = datetime.now(datetime_timezone.utc)
+    access_exp = now + timedelta(minutes=settings.THANAL_JWT_ACCESS_MINUTES)
+    refresh_exp = now + timedelta(days=settings.THANAL_JWT_REFRESH_DAYS)
+    base = {"sub": str(user.id), "role": user.role, "email": user.email or ""}
+    access = jwt.encode(
+        {**base, "type": "access", "iat": now, "exp": access_exp},
+        settings.THANAL_JWT_SECRET,
+        algorithm="HS256",
+    )
+    refresh = jwt.encode(
+        {**base, "type": "refresh", "iat": now, "exp": refresh_exp},
+        settings.THANAL_JWT_SECRET,
+        algorithm="HS256",
+    )
+    return {
+        "access": access,
+        "refresh": refresh,
+        "access_expires_in": settings.THANAL_JWT_ACCESS_MINUTES * 60,
+    }
+
+
+def decode_jwt(token: str, expected_type: str = "access") -> dict:
+    payload = jwt.decode(token, settings.THANAL_JWT_SECRET, algorithms=["HS256"])
+    if payload.get("type") != expected_type:
+        raise jwt.InvalidTokenError("Unexpected token type.")
+    return payload
 
 
 def normalize_mobile(mobile: str) -> str:

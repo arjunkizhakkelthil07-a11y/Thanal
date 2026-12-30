@@ -59,12 +59,34 @@ TEMPLATES = [
 WSGI_APPLICATION = "thanal_backend.wsgi.application"
 ASGI_APPLICATION = "thanal_backend.asgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "data" / "thanal.db",
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+if DATABASE_URL:
+    from urllib.parse import parse_qs, urlparse
+
+    parsed = urlparse(DATABASE_URL)
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": parsed.path.lstrip("/"),
+            "USER": parsed.username or "",
+            "PASSWORD": parsed.password or "",
+            "HOST": parsed.hostname or "",
+            "PORT": parsed.port or "",
+            "CONN_MAX_AGE": int(os.environ.get("DB_CONN_MAX_AGE", "60")),
+            "OPTIONS": (
+                {"sslmode": parse_qs(parsed.query).get("sslmode", ["require"])[0]}
+                if os.environ.get("DB_REQUIRE_SSL", "1") == "1"
+                else {}
+            ),
+        }
     }
-}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "data" / "thanal.db",
+        }
+    }
 (BASE_DIR / "data" / "uploads").mkdir(parents=True, exist_ok=True)
 
 AUTH_USER_MODEL = "accounts.User"
@@ -80,6 +102,12 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": os.environ.get("THANAL_ANON_RATE", "60/min"),
+    },
 }
 
 CORS_ALLOWED_ORIGINS = [
@@ -88,6 +116,13 @@ CORS_ALLOWED_ORIGINS = [
     if o.strip()
 ]
 CORS_ALLOW_CREDENTIALS = True
+
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SECURE_SSL_REDIRECT = os.environ.get("DJANGO_SECURE_SSL_REDIRECT", "0") == "1"
+X_FRAME_OPTIONS = "DENY"
+SECURE_CONTENT_TYPE_NOSNIFF = True
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Asia/Kolkata"
@@ -105,6 +140,9 @@ THANAL_OTP_MAX_ATTEMPTS = 5
 THANAL_EWYL_ANNUAL_LIMIT = 90
 THANAL_UPLOADS_DIR = BASE_DIR / "data" / "uploads"
 THANAL_FERNET_KEY_PATH = BASE_DIR / "data" / ".fernet.key"
+THANAL_JWT_SECRET = os.environ.get("THANAL_JWT_SECRET", SECRET_KEY)
+THANAL_JWT_ACCESS_MINUTES = int(os.environ.get("THANAL_JWT_ACCESS_MINUTES", "15"))
+THANAL_JWT_REFRESH_DAYS = int(os.environ.get("THANAL_JWT_REFRESH_DAYS", "7"))
 
 # Payout provider configuration (falls back to clearly labelled demo mode if unconfigured)
 RAZORPAYX_KEY_ID = os.environ.get("RAZORPAYX_KEY_ID", "").strip()
@@ -114,3 +152,7 @@ RAZORPAYX_WEBHOOK_SECRET = os.environ.get("RAZORPAYX_WEBHOOK_SECRET", "").strip(
 THANAL_PAYOUT_MODE = os.environ.get(
     "THANAL_PAYOUT_MODE", "demo"
 ).strip().lower()
+
+RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "").strip()
+RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
+RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "").strip()
