@@ -2,6 +2,7 @@
 
 import hmac
 import os
+import jwt
 from datetime import timedelta
 
 from django.conf import settings
@@ -29,6 +30,8 @@ from .models import (
 )
 from .permissions import IsAdminRole
 from .security import (
+    create_jwt_pair,
+    decode_jwt,
     generate_otp,
     generate_session_token,
     hash_otp,
@@ -110,6 +113,17 @@ def _create_session(user: User) -> str:
         expires_at=now + timedelta(seconds=settings.THANAL_SESSION_TIMEOUT_SECONDS),
     )
     return raw
+
+
+def _create_auth_payload(user: User) -> dict:
+    pair = create_jwt_pair(user)
+    _create_session(user)
+    return {
+        "token": pair["access"],
+        "access": pair["access"],
+        "refresh": pair["refresh"],
+        "access_expires_in": pair["access_expires_in"],
+    }
 
 
 def _issue_otp(target: str, purpose: str, user: User | None = None) -> str:
@@ -243,6 +257,7 @@ class RegisterView(APIView):
                     )
                 elif role == "student":
                     age = int(d.get("age") or 20)
+                    guardian_consent = bool(d.get("guardian_consent_ok"))
                     StudentProfile.objects.create(
                         user=user,
                         age=age,
@@ -254,7 +269,7 @@ class RegisterView(APIView):
                         preferred_locations=d.get("preferred_locations") or ["Thrissur"],
                         guardian_name=d.get("guardian_name") or "",
                         guardian_phone=d.get("guardian_phone") or "",
-                        guardian_consent_ok=(age >= 18),
+                        guardian_consent_ok=(age >= 18) or guardian_consent,
                     )
                 elif role == "employer":
                     EmployerProfile.objects.create(
@@ -314,8 +329,8 @@ class VerifyRegistrationOtpView(APIView):
         user = otp.user
         user.email_verified = True
         user.save(update_fields=["email_verified"])
-        token = _create_session(user)
-        return Response({"token": token, "user": serialize_user(user), "session_timeout_seconds": settings.THANAL_SESSION_TIMEOUT_SECONDS})
+        auth = _create_auth_payload(user)
+        return Response({**auth, "user": serialize_user(user), "session_timeout_seconds": settings.THANAL_SESSION_TIMEOUT_SECONDS})
 
 
 class ResendOtpView(APIView):
@@ -343,10 +358,10 @@ class LoginStep1View(APIView):
         if not user or not user.is_active or not user.check_password(password):
             return Response({"error": "Invalid email/mobile or password."}, status=401)
         if user.email_verified:
-            token = _create_session(user)
+            auth = _create_auth_payload(user)
             return Response({
                 "otp_required": False,
-                "token": token,
+                **auth,
                 "user": serialize_user(user),
                 "session_timeout_seconds": settings.THANAL_SESSION_TIMEOUT_SECONDS,
                 "session_warn_seconds": settings.THANAL_SESSION_WARN_SECONDS,
@@ -371,9 +386,9 @@ class LoginVerifyView(APIView):
         user = otp.user
         user.email_verified = True
         user.save(update_fields=["email_verified"])
-        token = _create_session(user)
+        auth = _create_auth_payload(user)
         return Response({
-            "token": token,
+            **auth,
             "user": serialize_user(user),
             "session_timeout_seconds": settings.THANAL_SESSION_TIMEOUT_SECONDS,
             "session_warn_seconds": settings.THANAL_SESSION_WARN_SECONDS,
@@ -452,6 +467,30 @@ class MeView(APIView):
 class KeepAliveView(APIView):
     def post(self, request):
         return Response({"ok": True, "timeout_seconds": settings.THANAL_SESSION_TIMEOUT_SECONDS})
+
+
+class RefreshTokenView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        refresh = str(request.data.get("refresh") or "")
+        if not refresh:
+            return Response({"error": "Refresh token is required."}, status=400)
+        try:
+            payload = decode_jwt(refresh, "refresh")
+            user = User.objects.filter(id=int(payload["sub"]), is_active=True).first()
+            if not user:
+                return Response({"error": "User unavailable."}, status=401)
+        except (jwt.InvalidTokenError, KeyError, ValueError, TypeError):
+            return Response({"error": "Invalid or expired refresh token."}, status=401)
+        pair = create_jwt_pair(user)
+        return Response({
+            "token": pair["access"],
+            "access": pair["access"],
+            "refresh": pair["refresh"],
+            "access_expires_in": pair["access_expires_in"],
+            "user": serialize_user(user),
+        })
 
 
 class ProfileView(APIView):

@@ -19,6 +19,7 @@ from .views import (
     ProfileView,
     RegisterView,
     ResendOtpView,
+    RefreshTokenView,
     ResetPasswordView,
     VerifyRegistrationOtpView,
 )
@@ -34,6 +35,7 @@ urlpatterns = [
     path("auth/password/reset", ResetPasswordView.as_view()),
     path("auth/password/change", ChangePasswordView.as_view()),
     path("auth/logout", LogoutView.as_view()),
+    path("auth/refresh", RefreshTokenView.as_view()),
     path("auth/me", MeView.as_view()),
     path("auth/keepalive", KeepAliveView.as_view()),
     path("profile", ProfileView.as_view()),

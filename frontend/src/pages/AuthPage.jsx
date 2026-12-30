@@ -35,7 +35,7 @@ export default function AuthPage() {
     try {
       const res = await apiRequest("/api/auth/login/step1", { method: "POST", body: { identifier, password } });
       if (res.otp_required === false && res.token) {
-        signInSuccess(res.user, res.token);
+        signInSuccess(res.user, res.token, res.refresh);
         showToast(`Welcome back, ${res.user.name}!`);
       } else {
         setTarget(res.target);
@@ -54,7 +54,7 @@ export default function AuthPage() {
     setLoading(true);
     try {
       const res = await apiRequest(endpoint, { method: "POST", body: { target, otp } });
-      signInSuccess(res.user, res.token);
+      signInSuccess(res.user, res.token, res.refresh);
       showToast(`Welcome, ${res.user.name}!`);
     } catch (err) {
       showToast(err.message, true);

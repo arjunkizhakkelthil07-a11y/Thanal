@@ -32,14 +32,32 @@ export function AuthProvider({ children }) {
       apiRequest("/api/auth/me", { token })
         .then((res) => setUser(res.user))
         .catch(() => {
-          localStorage.removeItem("thanal_token");
-          setToken("");
+          const refresh = localStorage.getItem("thanal_refresh");
+          if (refresh) {
+            apiRequest("/api/auth/refresh", { method: "POST", body: { refresh } })
+              .then((res) => {
+                localStorage.setItem("thanal_token", res.access);
+                localStorage.setItem("thanal_refresh", res.refresh);
+                setToken(res.access);
+                setUser(res.user);
+              })
+              .catch(() => {
+                localStorage.removeItem("thanal_token");
+                localStorage.removeItem("thanal_refresh");
+                setToken("");
+              });
+          } else {
+            localStorage.removeItem("thanal_token");
+            setToken("");
+          }
         });
     }
   }, [token]);
 
-  const signInSuccess = (newUser, newToken) => {
+  const signInSuccess = (newUser, newToken, newRefresh) => {
     localStorage.setItem("thanal_token", newToken);
+    if (newRefresh) localStorage.setItem("thanal_refresh", newRefresh);
+    else localStorage.removeItem("thanal_refresh");
     setToken(newToken);
     setUser(newUser);
   };
@@ -47,6 +65,7 @@ export function AuthProvider({ children }) {
   const signOut = async () => {
     try { await apiRequest("/api/auth/logout", { method: "POST", token }); } catch (_) {}
     localStorage.removeItem("thanal_token");
+    localStorage.removeItem("thanal_refresh");
     setToken("");
     setUser(null);
   };
