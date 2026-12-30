@@ -543,6 +543,8 @@ class ProfileView(APIView):
                 if age_val < 18 and p.age >= 18:
                     p.guardian_consent_ok = False
                 p.age = age_val
+            if "guardian_consent_ok" in d:
+                p.guardian_consent_ok = bool(d["guardian_consent_ok"])
             for f in ("free_slots", "available_days", "skills", "preferred_locations"):
                 if f in d:
                     val = d[f]

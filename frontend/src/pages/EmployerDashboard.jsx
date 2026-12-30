@@ -37,6 +37,31 @@ export default function EmployerDashboard() {
     } catch (err) { showToast(err.message, true); }
   };
 
+  const editJob = async (job) => {
+    const title = window.prompt("Update job title", job.title);
+    if (!title) return;
+    const pay = window.prompt("Update pay", String(job.pay));
+    if (!pay) return;
+    try {
+      const res = await apiRequest("/api/jobs", {
+        method: "PUT",
+        token,
+        body: { job_id: job.id, title: title.trim(), pay: Number(pay) },
+      });
+      showToast(res.message);
+      load();
+    } catch (err) { showToast(err.message, true); }
+  };
+
+  const deleteJob = async (job) => {
+    if (!window.confirm(`Delete "${job.title}"?`)) return;
+    try {
+      const res = await apiRequest(`/api/jobs?job_id=${job.id}`, { method: "DELETE", token });
+      showToast(res.message);
+      load();
+    } catch (err) { showToast(err.message, true); }
+  };
+
   return (
     <div className="stack">
       {user.verified_status !== "verified" && (
@@ -60,6 +85,12 @@ export default function EmployerDashboard() {
         {jobs.map((j) => (
           <div key={j.id} className="list-item" style={{ display: "block" }}>
             <strong>{j.title}</strong> <span className="badge info">{j.status}</span> · ₹{j.pay}
+            {["open", "pending_verification"].includes(j.status) && (
+              <span className="row" style={{ display: "inline-flex", marginLeft: 8 }}>
+                <button type="button" className="sm ghost" onClick={() => editJob(j)}>Edit</button>
+                <button type="button" className="sm ghost" onClick={() => deleteJob(j)}>Delete</button>
+              </span>
+            )}
             {(j.applications || []).map((a) => (
               <div key={a.id} className="row between" style={{ marginTop: 6 }}>
                 <span>{a.student_name} ({a.status})</span>

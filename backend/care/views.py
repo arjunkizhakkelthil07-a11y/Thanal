@@ -1,13 +1,19 @@
 """Care views: Coordinators, Seniors, SOS, Visits/Escrow, Vitals, Encrypted Documents, Transactions, Ratings."""
 
 import base64
+import hashlib
+import hmac
+import json
 import mimetypes
 import secrets
+import urllib.error
+import urllib.request
 from pathlib import Path
 
+from django.conf import settings
 from django.db.models import Avg, Q
 from django.http import HttpResponse
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -22,6 +28,32 @@ from accounts.security import (
 )
 from accounts.views import TASK_DEFAULT_FEES
 from .models import Document, Rating, Transaction, Visit, VisitLog, VitalReading
+
+
+def _razorpay_post(path: str, payload: dict) -> dict:
+    if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
+        raise RuntimeError("Razorpay credentials are not configured.")
+    auth = base64.b64encode(
+        f"{settings.RAZORPAY_KEY_ID}:{settings.RAZORPAY_KEY_SECRET}".encode("utf-8")
+    ).decode("ascii")
+    req = urllib.request.Request(
+        f"https://api.razorpay.com/v1{path}",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "Authorization": f"Basic {auth}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="ignore")
+        raise RuntimeError(f"Razorpay order failed (HTTP {exc.code}).") from exc
+    except Exception as exc:
+        raise RuntimeError("Razorpay order request failed.") from exc
 
 
 def _can_access_senior(user: User, senior_id: int) -> bool:
@@ -258,10 +290,10 @@ class VisitListCreateView(APIView):
             payee_id=cor_id,
             amount=amount,
             upi_id=d.get("upi_id") or "",
-            gateway_order_id=f"ORD_{secrets.token_hex(5).upper()}",
-            gateway_payment_id=f"PAY_{secrets.token_hex(5).upper()}",
-            status="held",
-            description=f"{task_type} escrow hold",
+            gateway_order_id=f"LOCAL-{v.id}-{secrets.token_hex(6).upper()}",
+            gateway_payment_id="",
+            status="pending",
+            description=f"{task_type} payment pending verification",
         )
         VisitLog.objects.create(visit=v, actor=u, status="requested", message=f"Visit requested. ₹{amount} held in escrow.")
         return Response({"visit": _serialize_visit(v)}, status=201)
@@ -483,6 +515,98 @@ class DocumentDeleteView(APIView):
             return Response({"error": "Forbidden."}, status=403)
         delete_encrypted_file(doc.stored_name)
         doc.delete()
+        return Response({"ok": True})
+
+
+class RazorpayVisitOrderView(APIView):
+    def post(self, request, visit_id: int):
+        visit = Visit.objects.filter(id=visit_id).first()
+        if not visit:
+            return Response({"error": "Visit not found."}, status=404)
+        if not _can_access_senior(request.user, visit.senior_id) and visit.family_id != request.user.id:
+            return Response({"error": "Access denied."}, status=403)
+        tx = Transaction.objects.filter(ref_type="visit", ref_id=visit.id).order_by("-id").first()
+        if not tx:
+            return Response({"error": "Transaction not found."}, status=404)
+        if tx.status in ("held", "released", "paid"):
+            return Response({"error": "This visit payment is already completed.", "transaction": tx.status}, status=409)
+        try:
+            order = _razorpay_post("/orders", {
+                "amount": int(tx.amount) * 100,
+                "currency": "INR",
+                "receipt": f"visit-{visit.id}",
+                "notes": {"visit_id": str(visit.id), "family_id": str(request.user.id)},
+            })
+        except RuntimeError as exc:
+            return Response({"error": str(exc)}, status=503)
+        tx.gateway_order_id = str(order["id"])
+        tx.save(update_fields=["gateway_order_id", "updated_at"])
+        return Response({
+            "order_id": order["id"],
+            "amount": int(order["amount"]),
+            "currency": "INR",
+            "key_id": settings.RAZORPAY_KEY_ID,
+        })
+
+
+class RazorpayVisitVerifyView(APIView):
+    def post(self, request, visit_id: int):
+        visit = Visit.objects.filter(id=visit_id).first()
+        if not visit:
+            return Response({"error": "Visit not found."}, status=404)
+        if not _can_access_senior(request.user, visit.senior_id) and visit.family_id != request.user.id:
+            return Response({"error": "Access denied."}, status=403)
+        if not settings.RAZORPAY_KEY_SECRET:
+            return Response({"error": "Razorpay credentials are not configured."}, status=503)
+        tx = Transaction.objects.filter(ref_type="visit", ref_id=visit.id).order_by("-id").first()
+        if not tx:
+            return Response({"error": "Transaction not found."}, status=404)
+        order_id = str(request.data.get("razorpay_order_id") or "")
+        payment_id = str(request.data.get("razorpay_payment_id") or "")
+        signature = str(request.data.get("razorpay_signature") or "")
+        if order_id != tx.gateway_order_id:
+            return Response({"error": "Payment order mismatch."}, status=400)
+        signed = f"{order_id}|{payment_id}".encode("utf-8")
+        expected = hmac.new(
+            settings.RAZORPAY_KEY_SECRET.encode("utf-8"),
+            signed,
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(expected, signature):
+            return Response({"error": "Payment signature verification failed."}, status=400)
+        tx.gateway_payment_id = payment_id
+        tx.status = "held"
+        tx.save(update_fields=["gateway_payment_id", "status", "updated_at"])
+        VisitLog.objects.create(
+            visit=visit,
+            actor=request.user,
+            status="payment_held",
+            message="Razorpay payment verified by the backend; funds are held pending confirmation.",
+        )
+        return Response({"ok": True, "status": "held", "transaction_id": tx.id})
+
+
+class RazorpayWebhookView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        secret = settings.RAZORPAY_WEBHOOK_SECRET
+        signature = str(request.headers.get("X-Razorpay-Signature") or "")
+        raw = request.body
+        if not secret or not signature:
+            return Response({"error": "Webhook secret or signature missing."}, status=400)
+        expected = hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, signature):
+            return Response({"error": "Invalid webhook signature."}, status=400)
+        payload = json.loads(raw.decode("utf-8"))
+        payment = (payload.get("payload") or {}).get("payment", {}).get("entity") or {}
+        order_id = str(payment.get("order_id") or "")
+        payment_id = str(payment.get("id") or "")
+        tx = Transaction.objects.filter(ref_type="visit", gateway_order_id=order_id).first()
+        if tx and payload.get("event") == "payment.captured":
+            tx.gateway_payment_id = payment_id
+            tx.status = "held"
+            tx.save(update_fields=["gateway_payment_id", "status", "updated_at"])
         return Response({"ok": True})
 
 

@@ -328,6 +328,60 @@ class JobListCreateView(APIView):
             out.append(jd)
         return Response({"jobs": out})
 
+    def put(self, request):
+        job_id = int(request.data.get("job_id") or request.query_params.get("job_id") or 0)
+        if not job_id:
+            return Response({"error": "job_id is required."}, status=400)
+        j = Job.objects.filter(id=job_id).first()
+        if not j:
+            return Response({"error": "Job not found."}, status=404)
+        if request.user.role != "admin" and j.employer_id != request.user.id:
+            return Response({"error": "Forbidden."}, status=403)
+        if j.status not in ("open", "pending_verification"):
+            return Response({"error": "This job can no longer be edited."}, status=400)
+        d = request.data
+        if d.get("title"):
+            j.title = str(d["title"]).strip()[:200]
+        if d.get("category"):
+            j.category = str(d["category"]).strip()[:80]
+        if "description" in d:
+            j.description = str(d["description"]).strip()
+        if d.get("job_date"):
+            j.job_date = d["job_date"]
+        if d.get("start_time"):
+            j.start_time = str(d["start_time"]).strip()[:10]
+            j.time_slot = _compute_slot(j.start_time)
+        if d.get("end_time"):
+            j.end_time = str(d["end_time"]).strip()[:10]
+        if d.get("location"):
+            j.location = str(d["location"]).strip()[:100]
+        if d.get("pay"):
+            try:
+                j.pay = max(1, int(d["pay"]))
+            except (TypeError, ValueError):
+                return Response({"error": "Pay must be a valid number."}, status=400)
+        if d.get("workers_needed"):
+            try:
+                j.workers_needed = max(1, min(50, int(d["workers_needed"])))
+            except (TypeError, ValueError):
+                return Response({"error": "Workers needed must be a valid number."}, status=400)
+        if "skills" in d and isinstance(d["skills"], list):
+            j.skills = [str(x).strip() for x in d["skills"] if str(x).strip()][:20]
+        j.save()
+        return Response({"job": _serialize_job(j, request.user), "message": "Job updated."})
+
+    def delete(self, request):
+        job_id = int(request.query_params.get("job_id") or 0)
+        j = Job.objects.filter(id=job_id).first()
+        if not j:
+            return Response({"error": "Job not found."}, status=404)
+        if request.user.role != "admin" and j.employer_id != request.user.id:
+            return Response({"error": "Forbidden."}, status=403)
+        if j.applications.exclude(status__in=("withdrawn", "rejected")).exists():
+            return Response({"error": "Jobs with active applications must be cancelled instead of deleted."}, status=400)
+        j.delete()
+        return Response({"ok": True, "message": "Job deleted."})
+
     def post(self, request):
         if request.user.role != "employer":
             return Response({"error": "Only employers can post jobs."}, status=403)

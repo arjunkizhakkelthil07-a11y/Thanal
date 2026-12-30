@@ -26,6 +26,7 @@ export default function AuthPage() {
   const [age, setAge] = useState(20);
   const [college, setCollege] = useState("");
   const [course, setCourse] = useState("");
+  const [guardianConsent, setGuardianConsent] = useState(false);
   const [bizName, setBizName] = useState("");
   const [location, setLocation] = useState("Thrissur");
 
@@ -72,6 +73,7 @@ export default function AuthPage() {
         body: {
           role, name, email, mobile, password, preferred_lang: regLang,
           age: Number(age), college, course, business_name: bizName, location,
+          guardian_consent_ok: guardianConsent,
         },
       });
       setTarget(res.target);
@@ -190,6 +192,12 @@ export default function AuthPage() {
                 <label className="field">Age<input type="number" value={age} onChange={(e) => setAge(e.target.value)} /></label>
                 <label className="field">College<input value={college} onChange={(e) => setCollege(e.target.value)} /></label>
                 <label className="field">Course<input value={course} onChange={(e) => setCourse(e.target.value)} /></label>
+                {Number(age) < 18 && (
+                  <label className="field">
+                    <input type="checkbox" checked={guardianConsent} onChange={(e) => setGuardianConsent(e.target.checked)} />
+                    {" "}Parent/guardian consent confirmed
+                  </label>
+                )}
               </div>
             )}
             {role === "employer" && (
